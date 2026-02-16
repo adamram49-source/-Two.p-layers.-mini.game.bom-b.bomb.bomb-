@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Bomb Game Battle</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; background: #1e1e24; color: white; margin:0; padding:10px; overflow-x: hidden; }
+        h1, h2 { margin: 10px 0; }
+        button { padding:12px 20px; margin:10px; font-size:18px; border:none; border-radius:8px; background:#ff0055; color:white; cursor:pointer; transition:0.2s; }
+        button:active { transform:scale(0.95); }
+        button:disabled { background:#555; cursor:not-allowed; }
+        input { padding:10px; margin:5px; font-size:16px; border-radius:5px; border:1px solid #ccc; text-align:center; width: 200px; }
+        
+        .hidden { display:none !important; }
+        
+        /* Grid System */
+        #boardContainer { display:flex; flex-direction:column; align-items:center; justify-content:center; margin-top:10px; }
+        .grid { display:grid; grid-template-columns:repeat(3, 80px); gap:10px; margin:10px; padding:10px; background:#2b2b36; border-radius:15px; position: relative; }
+        
+        /* Divider line for visual separation */
+        .grid::after { content:""; position:absolute; top:50%; left:0; width:100%; height:4px; background:rgba(255,255,255,0.1); transform:translateY(-50%); pointer-events:none; }
+
+        .circle { 
+            width:80px; height:80px; 
+            border-radius:50%; background:#444; 
+            display:flex; align-items:center; justify-content:center; 
+            font-size:30px; cursor:pointer; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            transition: transform 0.2s, background 0.3s;
+            position: relative;
+        }
+        .circle:hover { transform: scale(1.05); }
+        .circle.my-side { border: 2px solid #666; cursor: default; }
+        .circle.enemy-side { border: 2px solid #ff0055; }
+        
+        /* States */
+        .selected { background: #ff0055; border-color: white !important; }
+        .hit { background: #d32f2f !important; color: white; animation: shake 0.5s; } /* Red for Boom */
+        .safe { background: #388e3c !important; color: white; animation: pop 0.3s; } /* Green for Save */
+        .disabled { opacity: 0.5; pointer-events: none; }
+
+        /* Popups */
+        #msgOverlay { 
+            position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); 
+            font-size:40px; font-weight:bold; text-shadow: 0 0 10px black;
+            z-index: 1000; pointer-events: none;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        .boom-text { color: #ff3333; }
+        .save-text { color: #33ff33; }
+
+        /* Hearts */
+        #statsBar { display:flex; justify-content:space-around; width:100%; max-width:400px; margin: 0 auto; background:rgba(0,0,0,0.3); padding:10px; border-radius:10px; }
+        .heart-container { font-size:20px; }
+
+        /* Animations */
+        @keyframes shake { 0%{transform:translateX(0)} 25%{transform:translateX(-5px)} 75%{transform:translateX(5px)} 100%{transform:translateX(0)} }
+        @keyframes pop { 0%{transform:scale(0.8)} 50%{transform:scale(1.2)} 100%{transform:scale(1)} }
+
+        #winnerScreen {
+            position: fixed; top:0; left:0; width:100%; height:100%;
+            background: #111; z-index: 2000;
+            display:flex; flex-direction:column; align-items:center; justify-content:center;
+        }
+        #winnerText { font-size: 40px; color: gold; margin-bottom: 20px; }
+        
+    </style>
+</head>
+<body>
+
+    <h1>💣 Bomb Game</h1>
+    <div id="status" style="white-space: pre-line; margin-bottom: 10px; color: #aaa;"></div>
+
+    <div id="home">
+        <button id="createBtn">צור משחק חדש</button>
+        <br><br>
+        <input id="codeInput" placeholder="הכנס קוד משחק">
+        <br>
+        <button id="joinBtn">הצטרף למשחק</button>
+    </div>
+
+    <div id="nameScreen" class="hidden">
+        <h2>איך קוראים לך?</h2>
+        <input id="nameInput" placeholder="השם שלך" maxlength="10">
+        <br>
+        <button id="saveNameBtn">המשך</button>
+        <div id="nameWaitText" style="margin-top:10px; color:yellow;"></div>
+    </div>
+
+    <div id="placement" class="hidden">
+        <h2 id="placementTitle">בחר 3 פצצות</h2>
+        <p style="font-size:14px; color:#ccc;">לחץ על העיגולים בחלק שלך כדי להחביא פצצות</p>
+        <div class="grid" id="placementGrid"></div>
+        <button id="confirmPlacementBtn" onclick="confirmMyPlacement()">אישור בחירה</button>
+        <div id="placementWait" style="margin-top:10px; color:yellow; font-weight:bold;"></div>
+    </div>
+
+    <div id="game" class="hidden">
+        <div id="statsBar">
+            <div class="heart-container">❤️ אתה: <span id="myHearts">3</span></div>
+            <div class="heart-container">❤️ יריב: <span id="enemyHearts">3</span></div>
+        </div>
+        <h2 id="turnText" style="color: #00e5ff;"></h2>
+        
+        <div id="boardContainer">
+            <div class="grid" id="battleGrid"></div>
+        </div>
+    </div>
+
+    <div id="msgOverlay"></div>
+
+    <div id="winnerScreen" class="hidden">
+        <div style="font-size:60px;">🏆</div>
+        <div id="winnerText"></div>
+        <button onclick="location.reload()">משחק חדש</button>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app.js";
+        import { getDatabase, ref, set, get, update, onValue } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDbVZzj32b-M4MYHxSfs778kdAoFIHH36Q",
+            authDomain: "players-bomb-game.firebaseapp.com",
+            projectId: "players-bomb-game",
+            storageBucket: "players-bomb-game.firebasestorage.app",
+            messagingSenderId: "333406815581",
+            appId: "1:333406815581:web:999afa655a8752c2de54b4",
+            measurementId: "G-XEX1YF9D2W"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // משתנים גלובליים
+        let gameCode = "";
+        let myId = ""; // "p1" or "p2"
+        let enemyId = "";
+        let gameRef = null;
+        
+        // State
+        let localState = {
+            names: { p1: "", p2: "" },
+            bombs: { p1: [], p2: [] },
+            moves: {}, // מפתח הוא האינדקס, ערך הוא "hit" או "safe"
+            hearts: { p1: 3, p2: 3 },
+            turn: "p1",
+            phase: "home",
+            ready: { p1: false, p2: false }
+        };
+
+        const $ = id => document.getElementById(id);
+
+        window.confirmMyPlacement = confirmPlacement; // חשיפה ל-HTML
+
+        // ================= אתחול וכפתורים =================
+        $("createBtn").onclick = async () => {
+            gameCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+            myId = "p1";
+            enemyId = "p2";
+            gameRef = ref(db, `games/${gameCode}`);
+            
+            await set(gameRef, {
+                phase: "waiting",
+                players: { p1: true },
+                turn: "p1",
+                hearts: { p1: 3, p2: 3 },
+                ready: { p1: false, p2: false } // לאישור הצבה
+            });
+            
+            $("status").innerText = `קוד המשחק: ${gameCode}\nשלח לחבר ומתין...`;
+            listenToGame();
+        };
+
+        $("joinBtn").onclick = async () => {
+            const code = $("codeInput").value.trim().toUpperCase();
+            if (!code) return alert("הכנס קוד");
+            
+            gameCode = code;
+            myId = "p2";
+            enemyId = "p1";
+            gameRef = ref(db, `games/${gameCode}`);
+            
+            const snap = await get(gameRef);
+            if (!snap.exists()) return alert("הקוד שגוי");
+            
+            await update(gameRef, {
+                "players/p2": true,
+                phase: "names"
+            });
+            listenToGame();
+        };
+
+        $("saveNameBtn").onclick = async () => {
+            const name = $("nameInput").value.trim();
+            if(!name) return;
+            await update(gameRef, { [`names/${myId}`]: name });
+        };
+
+        // ================= האזנה לשינויים בפיירבייס =================
+        function listenToGame() {
+            onValue(gameRef, (snap) => {
+                const data = snap.val();
+                if (!data) return;
+
+                // עדכון לוקאלי
+                if (data.names) localState.names = data.names;
+                if (data.bombs) localState.bombs = data.bombs;
+                if (data.moves) localState.moves = data.moves;
+                if (data.hearts) localState.hearts = data.hearts;
+                if (data.turn) localState.turn = data.turn;
+                if (data.ready) localState.ready = data.ready;
+                
+                // ניהול שלבים
+                if (data.phase === "waiting") {
+                     $("home").classList.add("hidden");
+                     $("status").innerText = `קוד המשחק: ${gameCode}\nממתין לשחקן נוסף...`;
+                }
+                else if (data.phase === "names") {
+                    $("home").classList.add("hidden");
+                    $("status").classList.add("hidden");
+                    $("nameScreen").classList.remove("hidden");
+                    
+                    if (localState.names[myId]) {
+                        $("saveNameBtn").classList.add("hidden");
+                        $("nameInput").classList.add("hidden");
+                        $("nameWaitText").innerText = "ממתין לשחקן השני שיכתוב שם...";
+                    }
+                    
+                    // בדיקה אם כולם רשמו שמות (רק צד אחד צריך לבצע את העדכון לשלב הבא)
+                    if (myId === "p1" && localState.names.p1 && localState.names.p2) {
+                        update(gameRef, { phase: "placement" });
+                    }
+                }
+                else if (data.phase === "placement") {
+                    renderPlacementScreen();
+                }
+                else if (data.phase === "battle") {
+                    renderBattleScreen();
+                }
+                else if (data.phase === "finished") {
+                    showWinner(data.winner);
+                }
+            });
+        }
+
+        // ================= שלב 1: הצבת פצצות =================
+        let mySelectedBombs = [];
+
+        function renderPlacementScreen() {
+            $("nameScreen").classList.add("hidden");
+            $("placement").classList.remove("hidden");
+            $("placementTitle").innerText = `${localState.names[myId]}, הצב 3 פצצות`;
+
+            // בדיקה אם אני כבר אישרתי
+            if (localState.ready && localState.ready[myId]) {
+                $("placementGrid").classList.add("hidden");
+                $("confirmPlacementBtn").classList.add("hidden");
+                $("placementWait").innerText = "ממתין לשחקן השני...";
+                
+                // אם אני P1 ושנינו מוכנים - עבור לקרב
+                if (myId === "p1" && localState.ready.p1 && localState.ready.p2) {
+                     update(gameRef, { phase: "battle" });
+                }
+                return;
+            }
+
+            // ציור הגריד (0-17)
+            const grid = $("placementGrid");
+            grid.innerHTML = "";
+            
+            for (let i = 0; i < 18; i++) {
+                const circle = document.createElement("div");
+                circle.className = "circle";
+                
+                // הגדרת אזורים: 0-8 (עליון), 9-17 (תחתון)
+                // בוא נחליט: P1 מקבל את 9-17, P2 מקבל את 0-8
+                const isTop = i < 9;
+                const isMyZone = (myId === "p1" && !isTop) || (myId === "p2" && isTop);
+
+                if (isMyZone) {
+                    circle.classList.add("my-side");
+                    circle.onclick = () => togglePlacement(i, circle);
+                    if (mySelectedBombs.includes(i)) {
+                        circle.innerText = "💣";
+                        circle.classList.add("selected");
+                    }
+                } else {
+                    circle.style.opacity = "0.2"; // צד האויב מטושטש
+                    circle.style.pointerEvents = "none";
+                }
+                grid.appendChild(circle);
+            }
+        }
+
+        function togglePlacement(i, el) {
+            if (mySelectedBombs.includes(i)) {
+                mySelectedBombs = mySelectedBombs.filter(x => x !== i);
+                el.innerText = "";
+                el.classList.remove("selected");
+            } else {
+                if (mySelectedBombs.length < 3) {
+                    mySelectedBombs.push(i);
+                    el.innerText = "💣";
+                    el.classList.add("selected");
+                }
+            }
+        }
+
+        async function confirmPlacement() {
+            if (mySelectedBombs.length !== 3) {
+                alert("חובה לבחור 3 פצצות בדיוק!");
+                return;
+            }
+            // שמירת הפצצות והסטטוס מוכן
+            await update(gameRef, {
+                [`bombs/${myId}`]: mySelectedBombs,
+                [`ready/${myId}`]: true
+            });
+        }
+
+        // ================= שלב 2: הקרב =================
+        function renderBattleScreen() {
+            $("placement").classList.add("hidden");
+            $("game").classList.remove("hidden");
+            
+            // עדכון חיים
+            $("myHearts").innerText = localState.hearts[myId];
+            $("enemyHearts").innerText = localState.hearts[enemyId];
+
+            // בדיקת ניצחון
+            if (localState.hearts[myId] <= 0) return handleGameOver(localState.names[enemyId]);
+            if (localState.hearts[enemyId] <= 0) return handleGameOver(localState.names[myId]);
+
+            // טקסט תור
+            const isMyTurn = localState.turn === myId;
+            $("turnText").innerText = isMyTurn ? "זה התור שלך! 🎯" : `התור של ${localState.names[enemyId]}... ⏳`;
+
+            const grid = $("battleGrid");
+            grid.innerHTML = "";
+
+            for (let i = 0; i < 18; i++) {
+                const circle = document.createElement("div");
+                circle.className = "circle";
+                
+                const isTop = i < 9;
+                // היריב תמיד למעלה מבחינת לוגיקה ויזואלית במשחקים, 
+                // אבל כאן אנחנו משתמשים בגריד קבוע.
+                // אזורי שליטה: P1 (9-17), P2 (0-8).
+                
+                const isMyTerritory = (myId === "p1" && !isTop) || (myId === "p2" && isTop);
+                
+                // בדיקה אם המהלך כבר בוצע
+                const status = localState.moves ? localState.moves[i] : null;
+
+                if (status === "hit") {
+                    circle.innerText = "💥"; // בום
+                    circle.classList.add("hit");
+                } else if (status === "safe") {
+                    circle.innerText = "✔"; // הצלה
+                    circle.classList.add("safe");
+                }
+
+                // לוגיקת לחיצה
+                if (!status && isMyTurn && !isMyTerritory) {
+                    // אני יכול ללחוץ רק על שטח האויב כשהתור שלי והמקום ריק
+                    circle.onclick = () => handleAttack(i);
+                    circle.classList.add("enemy-side");
+                    circle.style.cursor = "pointer";
+                } else if (isMyTerritory) {
+                     // בשטח שלי אני רואה את הפצצות שלי
+                     if (localState.bombs[myId] && localState.bombs[myId].includes(i)) {
+                         circle.innerText = status === "hit" ? "💥" : "💣";
+                         if(status !== "hit") circle.style.opacity = "0.7"; 
+                     }
+                     circle.classList.add("my-side");
+                } else {
+                     // שטח אויב שאי אפשר ללחוץ עליו
+                     circle.classList.add("disabled");
+                }
+
+                grid.appendChild(circle);
+            }
+        }
+
+        async function handleAttack(index) {
+            // מניעת לחיצות כפולות
+            if (localState.turn !== myId) return;
+
+            // בדיקה האם פגענו בפצצה של האויב
+            const enemyBombs = localState.bombs[enemyId] || [];
+            const isHit = enemyBombs.includes(index);
+            
+            let updates = {};
+            updates[`moves/${index}`] = isHit ? "hit" : "safe";
+            updates[`turn`] = enemyId; // העברת תור
+
+            if (isHit) {
+                // הורדת חיים לי (לתוקף) - לפי הבקשה: "אם בחרת איפה שהאויב בחר פצצה... זה מוריד חיים 1"
+                // הערה: בדרך כלל במשחקים מי שחוטף זה מי שהפצצה אצלו, אבל ביקשת ההפך (כמו שולה מוקשים).
+                const newHearts = localState.hearts[myId] - 1;
+                updates[`hearts/${myId}`] = newHearts;
+                showFlashMsg("BOOM!!!", "boom-text");
+            } else {
+                showFlashMsg("SAVE!!!", "save-text");
+            }
+
+            await update(gameRef, updates);
+        }
+
+        function showFlashMsg(text, cssClass) {
+            const overlay = $("msgOverlay");
+            overlay.innerText = text;
+            overlay.className = cssClass;
+            overlay.style.opacity = "1";
+            setTimeout(() => {
+                overlay.style.opacity = "0";
+            }, 1500);
+        }
+
+        function handleGameOver(winnerName) {
+            // רק פעם אחת מעדכנים לפיירבייס כדי שכולם ידעו שנגמר
+            if (localState.phase !== "finished") {
+                // בדיקה אם אני זה שזיהה את הסוף
+                update(gameRef, { phase: "finished", winner: winnerName });
+            }
+        }
+
+        function showWinner(name) {
+            $("game").classList.add("hidden");
+            $("winnerScreen").classList.remove("hidden");
+            $("winnerText").innerText = `${name} ניצח!!!`;
+        }
+
+    </script>
+</body>
+</html>
